@@ -10,11 +10,6 @@
 
 ---
 
-### Account Password
-
-Username: admin
-Password: tempfan2026
-
 ### 1. Official System Purpose
 The **Temperature-Based Automatic Fan Speed Control System** (**TempFan**) continuously monitors environmental temperature and humidity using a **DHT11 sensor** and dynamically adjusts the fan speed:
 - **Temperature increases**: Fan speed increases automatically to supply stronger cooling airflow.
