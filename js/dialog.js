@@ -14,18 +14,19 @@ const DIALOG_TYPES = {
 const CLOSE_ANIMATION_MS = 220;
 let dialogCount = 0;
 
-function openDialog({ type = 'info', title, message = '', confirmText = 'OK', cancelText = null }) {
+// `variant` adds an extra style (e.g. 'compact'); `icon` replaces the type's default icon
+function openDialog({ type = 'info', title, message = '', confirmText = 'OK', cancelText = null, variant = '', icon = null }) {
   return new Promise((resolve) => {
     const config = DIALOG_TYPES[type] || DIALOG_TYPES.info;
     const id = `appDialog${++dialogCount}`;
     const previousFocus = document.activeElement;
 
     const overlay = document.createElement('div');
-    overlay.className = `app-dialog-overlay app-dialog-${DIALOG_TYPES[type] ? type : 'info'}`;
+    overlay.className = `app-dialog-overlay app-dialog-${DIALOG_TYPES[type] ? type : 'info'}${variant ? ` app-dialog-${variant}` : ''}`;
     overlay.innerHTML = `
       <div class="app-dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="${id}Title" aria-describedby="${id}Message">
         <button type="button" class="app-dialog-close" aria-label="Close">${Icons.close}</button>
-        <div class="app-dialog-icon">${config.icon}</div>
+        <div class="app-dialog-icon">${icon || config.icon}</div>
         <h3 class="app-dialog-title" id="${id}Title"></h3>
         <p class="app-dialog-message" id="${id}Message"></p>
         <div class="app-dialog-actions">

@@ -27,6 +27,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
         // The ESP32 posts every 3 seconds, so it only counts as online while its telemetry is recent.
         $isOnline = (int)$pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'system_status' AND setting_value = 'online' AND updated_at >= NOW() - INTERVAL 15 SECOND")->fetchColumn() > 0;
+        // Seconds since the ESP32's last telemetry post (null if it has never posted)
+        $lastSeen = $pdo->query("SELECT TIMESTAMPDIFF(SECOND, updated_at, NOW()) FROM settings WHERE setting_key = 'system_status' AND setting_value = 'online'")->fetchColumn();
 
         echo json_encode([
             'success' => true,
@@ -34,6 +36,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             'controlMode' => $rows['control_mode'] ?? 'Automatic',
             'manualFanSpeed' => isset($rows['manual_fan_speed']) ? (int)$rows['manual_fan_speed'] : 70,
             'systemStatus' => $isOnline ? 'online' : 'offline',
+            // 'error' while the ESP32 is online but its DHT11 sensor gives no reading
+            'sensorStatus' => $isOnline && ($rows['sensor_status'] ?? 'ok') === 'error' ? 'error' : 'ok',
+            'deviceFanSpeed' => isset($rows['device_fan_speed']) ? (int)$rows['device_fan_speed'] : null,
+            'deviceLastSeenSeconds' => $lastSeen !== false && $lastSeen !== null ? max(0, (int)$lastSeen) : null,
             'hardwarePlatform' => $rows['hardware_platform'] ?? 'ESP32 Development Board',
             'temperatureSensor' => $rows['temperature_sensor'] ?? 'DHT11 Temperature and Humidity Sensor'
         ]);

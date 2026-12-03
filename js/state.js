@@ -1,7 +1,7 @@
 /**
  * state.js - Centralized Application State Store
  * Synchronizes with MySQL backend (readings, thresholds, settings, history)
- * with graceful fallback to localStorage when MySQL is in offline simulator mode.
+ * Live readings come from the ESP32, which posts its telemetry to MySQL over Wi-Fi.
  */
 
 const STORAGE_KEY = 'tempfan_iot_state_v1';
@@ -13,8 +13,8 @@ const defaultState = {
   },
   temperature: 32.0,
   humidity: null,
-  fanStatus: 'ON',
-  fanSpeed: 70,
+  fanStatus: 'OFF',
+  fanSpeed: 0,
   controlMode: 'Automatic',
   manualFanSpeed: 70,
   thresholds: {
@@ -22,37 +22,18 @@ const defaultState = {
     med: { minTemp: 31.0, maxTemp: 35.0, speed: 60 },
     high: { minTemp: 36.0, speed: 100 }
   },
-  systemStatus: 'Simulator',
+  systemStatus: 'Offline',
+  // When the ESP32 last sent telemetry (ms timestamp on this device's clock), or null if never
+  deviceLastSeenAt: null,
+  // 'error' while the ESP32 is online but its DHT11 sensor gives no reading
+  sensorStatus: 'ok',
   databaseConnected: false,
   uptimeSeconds: 6 * 3600 + 42 * 60,
-  readings: [
-    { timeLabel: '12:00 PM', temp: 28.5, speed: 30 },
-    { timeLabel: '1:00 PM', temp: 30.0, speed: 30 },
-    { timeLabel: '2:00 PM', temp: 29.8, speed: 30 },
-    { timeLabel: '2:30 PM', temp: 31.0, speed: 60 },
-    { timeLabel: '3:00 PM', temp: 32.5, speed: 60 },
-    { timeLabel: '3:30 PM', temp: 30.8, speed: 30 },
-    { timeLabel: '4:00 PM', temp: 31.5, speed: 60 },
-    { timeLabel: '4:30 PM', temp: 31.2, speed: 60 },
-    { timeLabel: '5:00 PM', temp: 30.0, speed: 30 },
-    { timeLabel: '5:30 PM', temp: 30.8, speed: 30 },
-    { timeLabel: '5:45 PM', temp: 31.4, speed: 60 },
-    { timeLabel: '6:00 PM', temp: 32.0, speed: 70 }
-  ],
-  history: [
-    { id: 1, timestamp: '2026-09-25 18:02:00', temperature: 32.0, fanSpeed: 70, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 2, timestamp: '2026-09-25 17:45:00', temperature: 31.8, fanSpeed: 65, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 3, timestamp: '2026-09-25 17:30:00', temperature: 31.2, fanSpeed: 60, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 4, timestamp: '2026-09-25 17:15:00', temperature: 30.5, fanSpeed: 50, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 5, timestamp: '2026-09-25 17:00:00', temperature: 29.8, fanSpeed: 45, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 6, timestamp: '2026-09-25 16:45:00', temperature: 30.2, fanSpeed: 50, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 7, timestamp: '2026-09-25 16:30:00', temperature: 33.1, fanSpeed: 70, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 8, timestamp: '2026-09-25 16:15:00', temperature: 35.4, fanSpeed: 85, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 9, timestamp: '2026-09-25 16:00:00', temperature: 36.5, fanSpeed: 100, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 10, timestamp: '2026-09-25 15:45:00', temperature: 34.0, fanSpeed: 60, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 11, timestamp: '2026-09-25 15:30:00', temperature: 31.0, fanSpeed: 60, fanStatus: 'ON', controlMode: 'Automatic' },
-    { id: 12, timestamp: '2026-09-25 15:15:00', temperature: 28.2, fanSpeed: 30, fanStatus: 'ON', controlMode: 'Automatic' }
-  ]
+  // Chart readings come from the ESP32 through MySQL (php/readings.php)
+  readings: [],
+  // History logs and the Archive live in MySQL only (php/history.php); these are in-memory copies
+  history: [],
+  archive: []
 };
 
 class Store {
@@ -69,7 +50,15 @@ class Store {
     // Initial sync with MySQL backend
     this.syncWithBackend();
     // ESP32 telemetry is posted over Wi-Fi, so refresh the shared dashboard state.
-    setInterval(() => this.syncWithBackend(), 5000);
+    // Poll every 2 seconds so new ESP32 readings show up on the dashboard almost immediately
+    setInterval(() => this.syncWithBackend(), 2000);
+
+    // History logs and the Archive are read from MySQL, never from browser storage
+    this.lastLogId = 0;
+    this.logsLoaded = false;
+    this.logsRequest = null;
+    this.syncLogs();
+    setInterval(() => this.syncLogs(), 5000);
   }
 
   loadState() {
@@ -83,6 +72,13 @@ class Store {
         if (!t || !t.low || !t.med || !t.high) {
           merged.thresholds = JSON.parse(JSON.stringify(defaultState.thresholds));
         }
+        // Logs saved in the browser by older versions are ignored; MySQL is the only source
+        // The device status is unknown until the first check with the server, so start as offline
+        merged.systemStatus = 'Offline';
+        merged.fanSpeed = 0;
+        merged.fanStatus = 'OFF';
+        merged.history = [];
+        merged.archive = [];
         return merged;
       }
     } catch (e) {
@@ -93,7 +89,9 @@ class Store {
 
   saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      // History logs and the Archive are kept in MySQL only, so they are left out of browser storage
+      const { history, archive, ...persisted } = this.state;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
     } catch (e) {
       console.warn('Failed to persist state', e);
     }
@@ -166,7 +164,8 @@ class Store {
             updates.temperature = latest.temp;
             updates.humidity = latest.humidity ?? null;
             updates.fanSpeed = latest.speed;
-            updates.fanStatus = latest.status;
+            // 0% means the fan is not spinning, so it always counts as OFF
+            updates.fanStatus = latest.speed > 0 ? 'ON' : 'OFF';
             updates.readings = data.readings;
             hasTelemetry = true;
           }
@@ -191,11 +190,23 @@ class Store {
             if (setts.manualFanSpeed !== undefined) {
               updates.manualFanSpeed = setts.manualFanSpeed;
             }
+            updates.deviceLastSeenAt = typeof setts.deviceLastSeenSeconds === 'number'
+              ? Date.now() - setts.deviceLastSeenSeconds * 1000
+              : null;
+            updates.sensorStatus = setts.sensorStatus === 'error' ? 'error' : 'ok';
+            // Without sensor readings there is no new log, so take the fan speed the ESP32 reported directly
+            if (updates.sensorStatus === 'error' && typeof setts.deviceFanSpeed === 'number') {
+              updates.fanSpeed = setts.deviceFanSpeed;
+              updates.fanStatus = setts.deviceFanSpeed > 0 ? 'ON' : 'OFF';
+            }
             if (setts.systemStatus === 'online') {
               updates.systemStatus = 'Online';
-            } else if (!this.serialConnected) {
-              // No recent ESP32 telemetry: fall back to the simulator instead of keeping a stale status
-              updates.systemStatus = 'Simulator';
+            } else {
+              // No recent ESP32 telemetry: show the device as offline instead of keeping a stale status,
+              // and don't show the last reported fan speed as if the fan were still running
+              updates.systemStatus = 'Offline';
+              updates.fanSpeed = 0;
+              updates.fanStatus = 'OFF';
             }
           }
         } catch (_) {}
@@ -209,14 +220,26 @@ class Store {
     }
   }
 
+  // Which threshold band a temperature falls in. Low and High are the outer limits set in Settings;
+  // anything between them (including a gap between two ranges) counts as Medium.
+  getTempBand(temp) {
+    const { low, high } = this.state.thresholds;
+    if (temp <= low.maxTemp) return 'low';
+    if (temp >= high.minTemp) return 'high';
+    return 'med';
+  }
+
   calculateFanState(temp = this.state.temperature) {
+    const band = this.getTempBand(temp);
+    const tempLevel = band === 'low' ? 'Normal' : band === 'med' ? 'Warm' : 'Hot';
+
     if (this.state.controlMode === 'Manual') {
       const speed = this.state.manualFanSpeed;
       return {
         speed,
         status: speed > 0 ? 'ON' : 'OFF',
         speedLevel: speed <= 35 ? 'Low Speed' : speed <= 70 ? 'Medium Speed' : 'High Speed',
-        tempLevel: temp <= this.state.thresholds.low.maxTemp ? 'Normal' : temp <= this.state.thresholds.med.maxTemp ? 'Warm' : 'Hot'
+        tempLevel
       };
     }
 
@@ -224,10 +247,10 @@ class Store {
     let speed = low.speed;
     let speedLevel = 'Low Speed';
 
-    if (temp <= low.maxTemp) {
+    if (band === 'low') {
       speed = low.speed;
       speedLevel = 'Low Speed';
-    } else if (temp >= med.minTemp && temp <= med.maxTemp) {
+    } else if (band === 'med') {
       speed = med.speed;
       speedLevel = 'Medium Speed';
     } else {
@@ -236,63 +259,88 @@ class Store {
     }
 
     const status = speed > 0 ? 'ON' : 'OFF';
-    const tempLevel = temp <= low.maxTemp ? 'Normal' : temp <= med.maxTemp ? 'Warm' : 'Hot';
 
     return { speed, status, speedLevel, tempLevel };
   }
 
-  recordReading(temp, manualSpeed = null, humidity = null) {
-    const now = new Date();
-    const timeLabel = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const timestamp = now.getFullYear() + '-' +
-      String(now.getMonth() + 1).padStart(2, '0') + '-' +
-      String(now.getDate()).padStart(2, '0') + ' ' +
-      String(now.getHours()).padStart(2, '0') + ':' +
-      String(now.getMinutes()).padStart(2, '0') + ':' +
-      String(now.getSeconds()).padStart(2, '0');
-
-    const calculated = this.calculateFanState(temp);
-    const speed = manualSpeed !== null ? manualSpeed : calculated.speed;
-    const status = speed > 0 ? 'ON' : 'OFF';
-
-    const newReading = { timeLabel, temp: parseFloat(temp.toFixed(1)), speed };
-    const newReadings = [...this.state.readings.slice(-11), newReading];
-
-    const newHistoryEntry = {
-      id: this.state.history.length > 0 ? Math.max(...this.state.history.map(h => h.id)) + 1 : 1,
-      timestamp,
-      temperature: parseFloat(temp.toFixed(1)),
-      humidity: humidity !== null ? parseFloat(humidity) : this.state.humidity,
-      fanSpeed: speed,
-      fanStatus: status,
-      controlMode: this.state.controlMode
-    };
-
-    const newHistory = [newHistoryEntry, ...this.state.history];
-
-    this.update({
-      temperature: parseFloat(temp.toFixed(1)),
-      humidity: humidity !== null ? parseFloat(humidity) : this.state.humidity,
-      fanSpeed: speed,
-      fanStatus: status,
-      readings: newReadings,
-      history: newHistory
-    }, 'telemetry');
-
-    // Async sync to MySQL database
-    fetch(this.getApiBase() + 'readings.php', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        temperature: parseFloat(temp.toFixed(1)),
-        humidity: humidity !== null ? parseFloat(humidity) : undefined,
-        fanSpeed: speed,
-        fanStatus: status,
-        controlMode: this.state.controlMode
-      })
-    }).catch(() => {
-      // offline silent catch
+  // Loads History logs and the Archive from MySQL. Week-old logs are archived by the server on each call.
+  // Calls run one after another; a routine refresh is skipped while one is already in flight.
+  syncLogs(forceFull = false) {
+    if (this.logsRequest && !forceFull) return this.logsRequest;
+    const run = () => this.fetchLogs(forceFull);
+    const request = (this.logsRequest || Promise.resolve()).then(run, run);
+    this.logsRequest = request;
+    request.finally(() => {
+      if (this.logsRequest === request) this.logsRequest = null;
     });
+    return request;
+  }
+
+  async fetchLogs(forceFull) {
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') return false;
+    try {
+      let url = this.getApiBase() + 'history.php';
+      if (this.logsLoaded && !forceFull) {
+        // Ask only for logs newer than the ones already loaded; the server sends everything if more changed
+        url += `?since=${this.lastLogId}&active=${this.state.history.length}&archived=${this.state.archive.length}`;
+      }
+      const resp = await fetch(url, { cache: 'no-store' });
+      const data = await resp.json();
+      if (!data.success || !Array.isArray(data.logs)) return false;
+
+      for (const log of data.logs) if (log.id > this.lastLogId) this.lastLogId = log.id;
+      if (data.full) {
+        const archive = Array.isArray(data.archive) ? data.archive : [];
+        for (const log of archive) if (log.id > this.lastLogId) this.lastLogId = log.id;
+        this.logsLoaded = true;
+        this.update({ history: data.logs, archive }, 'logs');
+      } else if (data.logs.length > 0) {
+        this.update({ history: [...data.logs, ...this.state.history] }, 'logs');
+      }
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // Archives History logs, or restores / permanently deletes archived logs, in MySQL.
+  // `ids` is a list of log IDs (sent in batches the server accepts), or 'all' for restore and delete.
+  // Resolves with the number of logs changed; rejects when the database could not be reached.
+  async changeLogs(action, ids) {
+    const batches = [];
+    if (ids === 'all') batches.push(ids);
+    else for (let i = 0; i < ids.length; i += 1000) batches.push(ids.slice(i, i + 1000));
+
+    let count = 0;
+    try {
+      for (const batch of batches) {
+        const resp = await fetch(this.getApiBase() + 'history.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, ids: batch })
+        });
+        const data = await resp.json();
+        if (!data.success) throw new Error(data.error || data.message || 'The database could not be updated.');
+        count += data.count;
+      }
+    } finally {
+      // Reload even after a failure so the page shows what was actually changed
+      await this.syncLogs(true);
+    }
+    return count;
+  }
+
+  // Moves History logs to the Archive by hand (automatic archiving happens on the server)
+  archiveLogs(ids) {
+    return this.changeLogs('archive', ids);
+  }
+
+  restoreArchivedLogs(ids) {
+    return this.changeLogs('restore', ids);
+  }
+
+  deleteArchivedLogs(ids) {
+    return this.changeLogs('delete', ids);
   }
 
   formatUptime() {

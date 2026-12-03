@@ -33,22 +33,19 @@ export function renderSettings(container, router) {
         </div>
       </div>
 
-      <!-- Card 2: Temperature Thresholds -->
-      <div class="settings-section-card">
+      <!-- Card 2: Temperature Thresholds (shown only in Automatic mode) -->
+      <div class="settings-section-card" id="thresholdsCard" ${isAuto ? '' : 'hidden'}>
         <div class="section-head-wrap">
           <div class="section-head-text">
             <h2 class="section-title">Temperature Thresholds</h2>
-            <p class="section-desc">Set the temperature range for each fan speed</p>
+            <p class="section-desc">Click a level to change its temperature range and fan speed</p>
           </div>
-          <button type="button" class="btn-customize-thresh" id="btnOpenCustomizeModal">
-            ${Icons.edit}
-            <span>Customize Thresholds</span>
-          </button>
         </div>
 
         <div class="thresholds-grid">
           <!-- Low Speed Card -->
-          <div class="threshold-card card-thresh-low">
+          <button type="button" class="threshold-card card-thresh-low" data-level="low" aria-label="Edit Low Speed threshold">
+            <span class="thresh-edit-hint" aria-hidden="true">${Icons.edit}</span>
             <div class="thresh-icon-tile">${Icons.fan}</div>
             <div class="thresh-card-body">
               <span class="thresh-badge-top">Low Speed</span>
@@ -59,10 +56,11 @@ export function renderSettings(container, router) {
                 Fan: ${state.thresholds.low.speed}%
               </div>
             </div>
-          </div>
+          </button>
 
           <!-- Medium Speed Card -->
-          <div class="threshold-card card-thresh-med">
+          <button type="button" class="threshold-card card-thresh-med" data-level="med" aria-label="Edit Medium Speed threshold">
+            <span class="thresh-edit-hint" aria-hidden="true">${Icons.edit}</span>
             <div class="thresh-icon-tile">${Icons.sun}</div>
             <div class="thresh-card-body">
               <span class="thresh-badge-top">Medium Speed</span>
@@ -73,10 +71,11 @@ export function renderSettings(container, router) {
                 Fan: ${state.thresholds.med.speed}%
               </div>
             </div>
-          </div>
+          </button>
 
           <!-- High Speed Card -->
-          <div class="threshold-card card-thresh-high">
+          <button type="button" class="threshold-card card-thresh-high" data-level="high" aria-label="Edit High Speed threshold">
+            <span class="thresh-edit-hint" aria-hidden="true">${Icons.edit}</span>
             <div class="thresh-icon-tile">${Icons.flame}</div>
             <div class="thresh-card-body">
               <span class="thresh-badge-top">High Speed</span>
@@ -87,12 +86,12 @@ export function renderSettings(container, router) {
                 Fan: ${state.thresholds.high.speed}%
               </div>
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
-      <!-- Card 3: Manual Fan Control -->
-      <div class="settings-section-card">
+      <!-- Card 3: Manual Fan Control (shown only in Manual mode) -->
+      <div class="settings-section-card" id="manualControlCard" ${isAuto ? 'hidden' : ''}>
         <div class="section-head-wrap">
           <div class="section-head-text">
             <h2 class="section-title">Manual Fan Control</h2>
@@ -138,21 +137,24 @@ export function renderSettings(container, router) {
       </div>
     </div>
 
-    <!-- Modal for Customizing Thresholds -->
+    <!-- Modal for editing one threshold level (opened by clicking its card) -->
     <div class="modal-overlay" id="threshModal">
-      <div class="modal-content-card">
+      <div class="modal-content-card" role="dialog" aria-modal="true" aria-labelledby="threshModalTitle">
         <div class="modal-header-row">
-          <h3 class="modal-title">Customize Temperature Thresholds</h3>
+          <div class="thresh-modal-head">
+            <div class="thresh-modal-icon" id="threshModalIcon" aria-hidden="true"></div>
+            <div class="thresh-modal-head-text">
+              <h3 class="modal-title" id="threshModalTitle">Edit Threshold</h3>
+              <div class="thresh-desc" id="threshModalDesc"></div>
+            </div>
+          </div>
           <button type="button" class="btn-modal-close" id="btnCloseThreshModal" aria-label="Close">&times;</button>
-        </div>
-        <div class="thresh-desc">
-          Configure the temperature boundaries and fan speeds for Low, Medium, and High cooling levels.
         </div>
 
         <form id="threshForm">
           <div class="thresh-sections">
             <!-- Low Threshold -->
-            <div class="thresh-section thresh-low">
+            <div class="thresh-section thresh-low" data-level="low">
               <div class="thresh-section-title">Low Speed Range</div>
               <div class="thresh-fields">
                 <div class="thresh-field">
@@ -167,7 +169,7 @@ export function renderSettings(container, router) {
             </div>
 
             <!-- Medium Threshold -->
-            <div class="thresh-section thresh-medium">
+            <div class="thresh-section thresh-medium" data-level="med">
               <div class="thresh-section-title">Medium Speed Range</div>
               <div class="thresh-fields thresh-fields-3">
                 <div class="thresh-field">
@@ -186,7 +188,7 @@ export function renderSettings(container, router) {
             </div>
 
             <!-- High Threshold -->
-            <div class="thresh-section thresh-high">
+            <div class="thresh-section thresh-high" data-level="high">
               <div class="thresh-section-title">High Speed Range</div>
               <div class="thresh-fields">
                 <div class="thresh-field">
@@ -205,7 +207,7 @@ export function renderSettings(container, router) {
 
           <div class="thresh-actions">
             <button type="button" class="btn-filter-outline" id="btnCancelThreshModal">Cancel</button>
-            <button type="submit" class="btn-filter-primary">Apply Changes</button>
+            <button type="submit" class="btn-filter-primary">Save</button>
           </div>
         </form>
       </div>
@@ -227,6 +229,8 @@ export function renderSettings(container, router) {
   const btnManual = container.querySelector('#btnModeManual');
   const slider = container.querySelector('#manualFanSlider');
   const notice = container.querySelector('#manualNoticeText');
+  const manualCard = container.querySelector('#manualControlCard');
+  const thresholdsCard = container.querySelector('#thresholdsCard');
   let currentMode = state.controlMode;
   let currentSpeed = state.manualFanSpeed;
 
@@ -236,6 +240,8 @@ export function renderSettings(container, router) {
     btnManual.classList.remove('active');
     slider.disabled = true;
     notice.textContent = 'Adjust fan speed manually (Manual mode only — currently disabled)';
+    manualCard.hidden = true;
+    thresholdsCard.hidden = false;
   });
 
   btnManual.addEventListener('click', () => {
@@ -244,6 +250,8 @@ export function renderSettings(container, router) {
     btnAuto.classList.remove('active');
     slider.disabled = false;
     notice.textContent = 'Adjust fan speed manually (Active in Manual mode)';
+    manualCard.hidden = false;
+    thresholdsCard.hidden = true;
   });
 
   slider.addEventListener('input', (e) => {
@@ -254,7 +262,6 @@ export function renderSettings(container, router) {
 
   // Threshold Modal logic
   const modal = container.querySelector('#threshModal');
-  const btnOpenModal = container.querySelector('#btnOpenCustomizeModal');
   const btnCloseModal = container.querySelector('#btnCloseThreshModal');
   const btnCancelModal = container.querySelector('#btnCancelThreshModal');
   const formThresh = container.querySelector('#threshForm');
@@ -264,11 +271,56 @@ export function renderSettings(container, router) {
   // inside the page instead of the viewport, so the modal lives on <body> while this view is open.
   document.body.appendChild(modal);
 
-  btnOpenModal.addEventListener('click', () => modal.classList.add('open'));
+  // Clicking a threshold card opens the modal for that level only. The other levels' fields stay
+  // in the form (hidden, filled with their saved values) so the range checks below still apply.
+  const LEVELS = {
+    low: { title: 'Low Speed', icon: Icons.fan, desc: 'The fan runs at this speed when the temperature is at or below the max.' },
+    med: { title: 'Medium Speed', icon: Icons.sun, desc: 'The fan runs at this speed between the min and max temperatures.' },
+    high: { title: 'High Speed', icon: Icons.flame, desc: 'The fan runs at this speed at or above the min temperature.' }
+  };
+  let lastOpenedCard = null;
+
+  function openThresholdModal(level, card) {
+    const t = appStore.get().thresholds;
+    modal.querySelector('#inpLowMax').value = t.low.maxTemp;
+    modal.querySelector('#inpLowSpeed').value = t.low.speed;
+    modal.querySelector('#inpMedMin').value = t.med.minTemp;
+    modal.querySelector('#inpMedMax').value = t.med.maxTemp;
+    modal.querySelector('#inpMedSpeed').value = t.med.speed;
+    modal.querySelector('#inpHighMin').value = t.high.minTemp;
+    modal.querySelector('#inpHighSpeed').value = t.high.speed;
+
+    modal.querySelectorAll('.thresh-section').forEach(section => {
+      section.hidden = section.getAttribute('data-level') !== level;
+    });
+    modal.querySelector('.modal-content-card').setAttribute('data-level', level);
+    modal.querySelector('#threshModalIcon').innerHTML = LEVELS[level].icon;
+    modal.querySelector('#threshModalTitle').textContent = LEVELS[level].title;
+    modal.querySelector('#threshModalDesc').textContent = LEVELS[level].desc;
+    errThresh.style.display = 'none';
+
+    lastOpenedCard = card;
+    modal.classList.add('open');
+    const firstInput = modal.querySelector(`.thresh-section[data-level="${level}"] input`);
+    if (firstInput) firstInput.focus();
+  }
+
+  container.querySelectorAll('.threshold-card[data-level]').forEach(card => {
+    card.addEventListener('click', () => openThresholdModal(card.getAttribute('data-level'), card));
+  });
+
   const closeModal = () => {
     modal.classList.remove('open');
     errThresh.style.display = 'none';
+    if (lastOpenedCard && document.contains(lastOpenedCard)) lastOpenedCard.focus();
   };
+  // Escape or a click on the dimmed background also closes it
+  modal.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
+  modal.addEventListener('mousedown', (e) => {
+    if (e.target === modal) closeModal();
+  });
   btnCloseModal.addEventListener('click', closeModal);
   btnCancelModal.addEventListener('click', closeModal);
 
@@ -341,12 +393,8 @@ export function renderSettings(container, router) {
       manualFanSpeed: currentSpeed
     });
 
-    // Recalculate immediate fan speed
+    // Speed the fan will switch to; the dashboard shows it once the ESP32 reports the change
     const calculated = appStore.calculateFanState();
-    appStore.update({
-      fanSpeed: calculated.speed,
-      fanStatus: calculated.status
-    });
 
     const apiBase = window.location.pathname.includes('/html') ? '../php/' : 'php/';
     try {

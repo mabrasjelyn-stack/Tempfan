@@ -27,7 +27,7 @@ function getDBConnection(): ?PDO {
         $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
         return $pdo;
     } catch (PDOException $e) {
-        // If database does not exist (error 1049), auto-create database and import sql/init.sql
+        // If database does not exist (error 1049), auto-create database and import sql/tempfan_db.sql
         if ($e->getCode() == 1049 || strpos($e->getMessage(), 'Unknown database') !== false) {
             try {
                 $rootDsn = "mysql:host=" . DB_HOST . ";port=" . DB_PORT . ";charset=utf8mb4";
@@ -35,7 +35,7 @@ function getDBConnection(): ?PDO {
                 $rootPdo->exec("CREATE DATABASE IF NOT EXISTS `" . DB_NAME . "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 
                 $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
-                $sqlPath = dirname(__DIR__) . '/sql/init.sql';
+                $sqlPath = dirname(__DIR__) . '/sql/tempfan_db.sql';
                 if (file_exists($sqlPath)) {
                     $sql = file_get_contents($sqlPath);
                     $pdo->exec($sql);

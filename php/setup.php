@@ -18,8 +18,8 @@ try {
     $pdo->exec("CREATE DATABASE IF NOT EXISTS `" . DB_NAME . "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     $pdo->exec("USE `" . DB_NAME . "`");
 
-    // Execute sql/init.sql
-    $sqlPath = dirname(__DIR__) . '/sql/init.sql';
+    // Execute sql/tempfan_db.sql
+    $sqlPath = dirname(__DIR__) . '/sql/tempfan_db.sql';
     if (file_exists($sqlPath)) {
         $sql = file_get_contents($sqlPath);
         $pdo->exec($sql);
@@ -28,7 +28,7 @@ try {
         $isSuccess = true;
         $statusMessage = "Database `tempfan_db` and tables (`readings`, `thresholds`, `settings`, `users`) initialized successfully!";
     } else {
-        $statusMessage = "Error: sql/init.sql file not found.";
+        $statusMessage = "Error: sql/tempfan_db.sql file not found.";
     }
 } catch (Exception $e) {
     $statusMessage = "MySQL Connection/Setup Error: " . $e->getMessage() . "<br><small>Please make sure MySQL is running in XAMPP Control Panel.</small>";

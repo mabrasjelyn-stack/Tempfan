@@ -1,6 +1,6 @@
 /**
  * app.js - Main Application Orchestrator
- * Bootstraps Router, State, Simulator, and Views
+ * Bootstraps Router, State, and Views
  */
 
 import { Router } from './router.js';
@@ -13,6 +13,7 @@ import { renderSettings } from './views/settings.js';
 import { renderHistory } from './views/history.js';
 import { renderAbout } from './views/about.js';
 import { renderProfile } from './views/profile.js';
+import { renderArchive } from './views/archive.js';
 
 class App {
   constructor() {
@@ -27,7 +28,8 @@ class App {
       '/settings': { render: renderSettings, protected: true, title: 'TempFan - Settings' },
       '/history': { render: renderHistory, protected: true, title: 'TempFan - History' },
       '/about': { render: renderAbout, protected: true, title: 'TempFan - About' },
-      '/profile': { render: renderProfile, protected: true, title: 'TempFan - My Profile' }
+      '/profile': { render: renderProfile, protected: true, title: 'TempFan - My Profile' },
+      '/archive': { render: renderArchive, protected: true, title: 'TempFan - Archive' }
     };
 
     this.router = new Router(this.routes, (path, routeConfig) => {

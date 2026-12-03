@@ -10,3 +10,11 @@
     # Rewrite all other requests to index.php
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# Make browsers revalidate JS/CSS on every load so edits show up immediately
+# (unchanged files still come back as a cheap 304 Not Modified).
+<IfModule mod_headers.c>
+    <FilesMatch "\.(js|css)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

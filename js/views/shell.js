@@ -5,9 +5,8 @@
 
 import { Icons } from '../icons.js';
 import { appStore } from '../state.js';
-import { simulator } from '../simulator.js';
-import { showAlert } from '../dialog.js';
 import { renderFooter } from '../footer.js';
+import { showConfirm } from '../dialog.js';
 
 const SIDEBAR_COLLAPSED_KEY = 'tempfan_sidebar_collapsed';
 const DRAWER_BREAKPOINT = '(max-width: 991px)';
@@ -29,9 +28,6 @@ export function renderAppShell(activeRoute, pageTitle, pageSubtitle, contentHTML
   const state = appStore.get();
   const authUser = (state.auth && state.auth.user) || {};
   const avatarImg = isSafeAvatar(authUser.avatar) ? `<img class="avatar-img" src="${authUser.avatar}" alt="">` : '';
-  const now = new Date();
-  const dateFormatted = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) +
-    ' · ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
   return `
     <div class="app-shell ${isSidebarCollapsed() ? 'sidebar-collapsed' : ''}" id="appShell">
@@ -132,13 +128,10 @@ export function renderAppShell(activeRoute, pageTitle, pageSubtitle, contentHTML
           </div>
 
           <div class="header-right">
-            <!-- Hardware Simulator Status Pill -->
-            <button class="badge-simulator-pill active-pulse" id="btnToggleSimModal" title="Configure Hardware Simulator">
-              <span>${state.systemStatus === 'Online' ? 'ESP32 Wi-Fi Active' : 'Hardware Simulator'}</span>
-            </button>
-
-            <!-- Live Date Time -->
-            <div class="header-datetime" id="headerLiveClock">${dateFormatted}</div>
+            <!-- ESP32 Device Status Pill (online while the ESP32 is sending telemetry over Wi-Fi) -->
+            <div class="badge-simulator-pill active-pulse device-status-pill ${state.systemStatus === 'Online' ? '' : 'is-paused'}" id="deviceStatusPill" role="status" title="${state.systemStatus === 'Online' ? 'The ESP32 is sending live readings' : 'No live readings from the ESP32'}">
+              <span id="deviceStatusText">${state.systemStatus === 'Online' ? 'ESP32 Online' : 'ESP32 Offline'}</span>
+            </div>
 
             <!-- Profile Avatar Menu -->
             <div class="user-profile-menu-wrap">
@@ -158,14 +151,10 @@ export function renderAppShell(activeRoute, pageTitle, pageSubtitle, contentHTML
                   <span class="dropdown-item-icon">${Icons.user}</span>
                   <span>My Profile</span>
                 </a>
-                <button type="button" class="dropdown-item" id="btnOpenConnectSerial">
-                  <span class="dropdown-item-icon">${Icons.monitor}</span>
-                  <span>Connect ESP32 via USB</span>
-                </button>
-                <button type="button" class="dropdown-item" id="btnTriggerQuickSim">
-                  <span class="dropdown-item-icon">${Icons.thermometer}</span>
-                  <span>Quick Temp Test</span>
-                </button>
+                <a href="#/archive" class="dropdown-item" id="btnOpenArchive">
+                  <span class="dropdown-item-icon">${Icons.archive}</span>
+                  <span>Archive</span>
+                </a>
                 <div class="dropdown-divider" role="separator"></div>
                 <button type="button" class="dropdown-item item-danger" id="btnLogoutAction">
                   <span class="dropdown-item-icon">${Icons.login}</span>
@@ -185,22 +174,6 @@ export function renderAppShell(activeRoute, pageTitle, pageSubtitle, contentHTML
       </div>
     </div>
 
-    <!-- Floating Simulator Control Bar -->
-    <div class="floating-sim-bar" id="floatingSimBar">
-      <span class="sim-label">
-        <span style="font-size: 1.1rem;">⚡</span>
-        <span>Hardware Simulator:</span>
-      </span>
-      <button class="btn-sim-quick" data-temp="28.0">Low (28°C)</button>
-      <button class="btn-sim-quick" data-temp="33.0">Med (33°C)</button>
-      <button class="btn-sim-quick" data-temp="37.5">High (37.5°C)</button>
-      <div style="display: flex; align-items: center; gap: 6px;">
-        <span style="font-size: 0.8rem; color: #8da49c;">Custom:</span>
-        <input type="number" id="quickSimTempInput" class="sim-temp-input" value="${state.temperature.toFixed(1)}" step="0.5" min="15" max="50">
-        <span style="font-size: 0.8rem; color: #8da49c;">°C</span>
-        <button class="btn-sim-quick" id="btnApplyCustomTemp">Apply</button>
-      </div>
-    </div>
   `;
 }
 
@@ -280,15 +253,27 @@ export function attachShellEvents(container, router) {
     });
   });
 
+  // Every Log Out button asks first; the fan keeps running on the ESP32 either way
+  async function confirmLogout() {
+    const confirmed = await showConfirm({
+      variant: 'compact',
+      icon: Icons.login,
+      title: 'Log out?',
+      message: 'You’ll need to log in again to continue.',
+      confirmText: 'Log Out',
+      cancelText: 'Cancel'
+    });
+    if (!confirmed) return;
+    closeDrawer();
+    appStore.update({
+      auth: { isLoggedIn: false, user: null }
+    });
+    router.navigate('/login');
+  }
+
   // Drawer Logout button
   if (btnSidebarLogout) {
-    btnSidebarLogout.addEventListener('click', () => {
-      closeDrawer();
-      appStore.update({
-        auth: { isLoggedIn: false, user: null }
-      });
-      router.navigate('/login');
-    });
+    btnSidebarLogout.addEventListener('click', confirmLogout);
   }
 
   // Brand click goes to Dashboard or Home
@@ -320,102 +305,36 @@ export function attachShellEvents(container, router) {
   // Header Logout
   const logoutBtn = container.querySelector('#btnLogoutAction');
   if (logoutBtn) {
-    logoutBtn.addEventListener('click', () => {
-      appStore.update({
-        auth: { isLoggedIn: false, user: null }
-      });
-      router.navigate('/login');
-    });
+    logoutBtn.addEventListener('click', confirmLogout);
   }
-
-  // Live Clock updater
-  const clockEl = container.querySelector('#headerLiveClock');
-  const clockTimer = setInterval(() => {
-    if (!clockEl || !document.body.contains(clockEl)) {
-      clearInterval(clockTimer);
-      return;
-    }
-    const now = new Date();
-    clockEl.textContent = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) +
-      ' · ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  }, 1000);
 
   // Reactive subscription for Sidebar dynamic elements (chips & status box)
   const sidebarTemp = container.querySelector('#sidebarLiveTemp');
   const sidebarMode = container.querySelector('#sidebarLiveMode');
-  
+  const statusPill = container.querySelector('#deviceStatusPill');
+  const statusText = container.querySelector('#deviceStatusText');
+
   const unsubscribeStore = appStore.subscribe((state) => {
     if (sidebarTemp) sidebarTemp.textContent = `${state.temperature.toFixed(1)}°C`;
     if (sidebarMode) sidebarMode.textContent = state.controlMode;
+    // Live ESP32 status in the header
+    const isOnline = state.systemStatus === 'Online';
+    if (statusPill) {
+      statusPill.classList.toggle('is-paused', !isOnline);
+      statusPill.title = isOnline ? 'The ESP32 is sending live readings' : 'No live readings from the ESP32';
+    }
+    if (statusText) {
+      const label = isOnline ? 'ESP32 Online' : 'ESP32 Offline';
+      if (statusText.textContent !== label) statusText.textContent = label;
+    }
   });
-
-  // Floating Simulator Bar actions
-  container.querySelectorAll('.btn-sim-quick[data-temp]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const temp = parseFloat(btn.getAttribute('data-temp'));
-      simulator.setTemperature(temp);
-    });
-  });
-
-  const btnApply = container.querySelector('#btnApplyCustomTemp');
-  const inputTemp = container.querySelector('#quickSimTempInput');
-  if (btnApply && inputTemp) {
-    btnApply.addEventListener('click', () => {
-      const temp = parseFloat(inputTemp.value);
-      if (!isNaN(temp)) simulator.setTemperature(temp);
-    });
-  }
-
-  // Quick Temp Test: jump to the simulator bar so a test temperature can be typed and applied
-  const btnQuickSim = container.querySelector('#btnTriggerQuickSim');
-  const simBar = container.querySelector('#floatingSimBar');
-  if (btnQuickSim && inputTemp) {
-    btnQuickSim.addEventListener('click', () => {
-      inputTemp.focus();
-      inputTemp.select();
-      if (simBar) {
-        simBar.classList.remove('sim-bar-highlight');
-        void simBar.offsetWidth; // Restart the highlight animation
-        simBar.classList.add('sim-bar-highlight');
-      }
-    });
-  }
-
-  // Web Serial Connect Action
-  const btnConnectSerial = container.querySelector('#btnOpenConnectSerial');
-  if (btnConnectSerial) {
-    btnConnectSerial.addEventListener('click', async () => {
-      try {
-        await simulator.connectPhysicalESP32();
-        showAlert({ type: 'success', title: 'ESP32 Connected', message: 'Successfully connected to the ESP32 USB serial monitor. ESP32 telemetry is sent to this dashboard over Wi-Fi.' });
-      } catch (e) {
-        showAlert({ type: 'error', title: 'Connection Failed', message: e.message || 'Could not connect to USB Serial device.' });
-      }
-    });
-  }
-
-  const btnSimModal = container.querySelector('#btnToggleSimModal');
-  if (btnSimModal) {
-    btnSimModal.addEventListener('click', () => {
-      const isDrift = simulator.toggleDrift();
-      showAlert({
-        type: 'info',
-        title: 'Hardware Simulator',
-        message: `Dynamic Drift Mode: ${isDrift ? 'ACTIVATED (Temperature will periodically drift)' : 'PAUSED (Temperature is holding steady)'}`
-      });
-    });
-  }
 
   const statusBox = container.querySelector('#sidebarStatusBox');
   if (statusBox) {
-    statusBox.addEventListener('click', () => {
-      appStore.update({ auth: { isLoggedIn: false, user: null } });
-      router.navigate('/login');
-    });
+    statusBox.addEventListener('click', confirmLogout);
   }
 
   return () => {
-    clearInterval(clockTimer);
     clearTimeout(resizeTimer);
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('click', closeProfileDropdown);

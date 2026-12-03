@@ -234,9 +234,8 @@ export function renderHome(container, router) {
         <!-- Login Call To Action -->
         <div class="home-cta-wrap">
           <a href="#/login" class="btn-home-login" id="btnGoToLogin" aria-label="Log in to TempFan">
-            ${Icons.login}
             <span id="btnLoginText">${t.btnLogin}</span>
-            <span class="home-login-arrow" aria-hidden="true">${Icons.arrowRight}</span>
+            <span class="home-login-arrow" aria-hidden="true">${Icons.login}</span>
           </a>
         </div>
       </main>

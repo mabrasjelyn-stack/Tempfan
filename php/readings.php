@@ -53,14 +53,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     exit;
 }
 
+// Control settings from the web (Settings page) handed to the ESP32 so the real fan follows them
+function deviceConfig(PDO $pdo): ?array {
+    $settings = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('control_mode', 'manual_fan_speed')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $levels = [];
+    foreach ($pdo->query("SELECT level_key, min_temp, max_temp, fan_speed FROM thresholds")->fetchAll() as $row) {
+        $levels[$row['level_key']] = $row;
+    }
+    if (!isset($levels['low'], $levels['medium'], $levels['high'])) return null;
+    return [
+        'controlMode' => $settings['control_mode'] ?? 'Automatic',
+        'manualFanSpeed' => isset($settings['manual_fan_speed']) ? (int)$settings['manual_fan_speed'] : 70,
+        'lowMax' => (float)$levels['low']['max_temp'],
+        'lowSpeed' => (int)$levels['low']['fan_speed'],
+        'medSpeed' => (int)$levels['medium']['fan_speed'],
+        'highMin' => (float)$levels['high']['min_temp'],
+        'highSpeed' => (int)$levels['high']['fan_speed']
+    ];
+}
+
+// Marks the ESP32 as online and records whether its sensor is working (and its fan speed while it is not)
+function markDeviceOnline(PDO $pdo, bool $sensorOk, int $fanSpeed): void {
+    $upsert = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()");
+    $upsert->execute(['system_status', 'online']);
+    $upsert->execute(['sensor_status', $sensorOk ? 'ok' : 'error']);
+    $upsert->execute(['device_fan_speed', (string)$fanSpeed]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = json_decode(file_get_contents('php://input'), true);
     if (!$input) $input = $_POST;
 
+    // Heartbeat: the ESP32 is online but the DHT11 gave no reading. Nothing is logged; it still gets the
+    // control settings so Manual mode keeps working without the sensor.
+    if (($input['source'] ?? '') === 'ESP32' && !empty($input['sensorError'])) {
+        try {
+            $speed = max(0, min(100, (int)($input['fanSpeed'] ?? 0)));
+            markDeviceOnline($pdo, false, $speed);
+            $response = ['success' => true, 'heartbeat' => true];
+            $config = deviceConfig($pdo);
+            if ($config) $response['config'] = $config;
+            echo json_encode($response);
+        } catch (Exception $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        exit;
+    }
+
     $temp = isset($input['temperature']) ? (float)$input['temperature'] : null;
     $humidity = isset($input['humidity']) && $input['humidity'] !== '' ? (float)$input['humidity'] : null;
     $speed = isset($input['fanSpeed']) ? (int)$input['fanSpeed'] : 0;
-    $status = isset($input['fanStatus']) ? $input['fanStatus'] : ($speed > 0 ? 'ON' : 'OFF');
+    // The fan status always follows the speed: 0% is OFF, anything above is ON
+    $status = $speed > 0 ? 'ON' : 'OFF';
     $mode = isset($input['controlMode']) ? $input['controlMode'] : 'Automatic';
 
     if ($temp === null) {
@@ -78,11 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt = $pdo->prepare("INSERT INTO readings (temperature, humidity, fan_speed, fan_status, mode, created_at) VALUES (?, ?, ?, ?, ?, NOW())");
         $stmt->execute([$temp, $humidity, $speed, $status, $mode]);
         $newId = $pdo->lastInsertId();
-        if (($input['source'] ?? '') === 'ESP32') {
-            $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('system_status', 'online') ON DUPLICATE KEY UPDATE setting_value = 'online', updated_at = NOW()");
-        }
-
-        echo json_encode([
+        $response = [
             'success' => true,
             'id' => $newId,
             'temperature' => $temp,
@@ -90,7 +131,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'fanSpeed' => $speed,
             'fanStatus' => $status,
             'controlMode' => $mode
-        ]);
+        ];
+
+        if (($input['source'] ?? '') === 'ESP32') {
+            markDeviceOnline($pdo, true, $speed);
+            $config = deviceConfig($pdo);
+            if ($config) $response['config'] = $config;
+        }
+
+        echo json_encode($response);
     } catch (Exception $e) {
         http_response_code(500);
         echo json_encode(['success' => false, 'error' => $e->getMessage()]);

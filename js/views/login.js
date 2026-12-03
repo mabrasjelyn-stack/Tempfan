@@ -312,6 +312,7 @@ export function renderLogin(container, router) {
       stepReset.style.display = active ? '' : 'none';
       forgotSubmitLabel.textContent = active ? 'Reset Password' : 'Send Reset Code';
       forgotInfo.textContent = info;
+      forgotInfo.style.display = info ? '' : 'none';
       forgotError.style.display = 'none';
     }
 
@@ -373,7 +374,7 @@ export function renderLogin(container, router) {
       const result = await postReset({ action: 'reset', email: resetEmail, code, password });
       if (!result.success) {
         // An expired or locked code sends the user back to request a new one
-        if (!result.retry) showCodeStep(false, 'Enter your registered email address to receive password reset instructions.');
+        if (!result.retry) showCodeStep(false, '');
         showForgotError(result.error || 'Password reset failed. Please try again.', result.retry ? forgotCode : forgotEmail);
         return;
       }
@@ -393,7 +394,7 @@ export function renderLogin(container, router) {
       const typed = identifierInput ? identifierInput.value.trim() : '';
       forgotEmail.value = typed.includes('@') ? typed : '';
       loginNotice.style.display = 'none';
-      showCodeStep(false, 'Enter your registered email address to receive password reset instructions.');
+      showCodeStep(false, '');
       showForgotForm(true);
       forgotEmail.focus();
     });

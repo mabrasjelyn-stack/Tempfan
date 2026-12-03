@@ -3,6 +3,17 @@
  * Matches the reference image: area gradient, gridlines, curve, and latest reading highlight pill.
  */
 
+// Reads a colour from the page theme so the chart follows the CSS palette
+function themeColor(element, name, fallback) {
+  const value = getComputedStyle(element).getPropertyValue(name).trim();
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}
+
+function withAlpha(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
 export class TempTrendChart {
   constructor(canvasId) {
     this.canvas = document.getElementById(canvasId);
@@ -61,6 +72,11 @@ export class TempTrendChart {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, width, height);
 
+    const accent = themeColor(this.canvas, '--primary', '#00d2aa');
+    const labelColor = themeColor(this.canvas, '--text-light', '#8ea39c');
+    const gridColor = themeColor(this.canvas, '--dash-border-subtle', '#edf2f0');
+    const subColor = themeColor(this.canvas, '--text-muted', '#5e736c');
+
     const padding = { top: 46, right: 40, bottom: 40, left: 54 };
     const chartW = width - padding.left - padding.right;
     const chartH = height - padding.top - padding.bottom;
@@ -71,14 +87,14 @@ export class TempTrendChart {
 
     // 1. Draw horizontal gridlines & Y labels
     ctx.font = '500 11px Plus Jakarta Sans, sans-serif';
-    ctx.fillStyle = '#8ea39c';
+    ctx.fillStyle = labelColor;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
 
     yTicks.forEach(tick => {
       const y = padding.top + chartH - ((tick - minY) / (maxY - minY)) * chartH;
 
-      ctx.strokeStyle = '#edf2f0';
+      ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padding.left, y);
@@ -99,8 +115,8 @@ export class TempTrendChart {
 
     // 2. Draw Area Gradient
     const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartH);
-    gradient.addColorStop(0, 'rgba(0, 210, 170, 0.22)');
-    gradient.addColorStop(1, 'rgba(0, 210, 170, 0.00)');
+    gradient.addColorStop(0, withAlpha(accent, 0.22));
+    gradient.addColorStop(1, withAlpha(accent, 0));
 
     ctx.beginPath();
     ctx.moveTo(points[0].x, padding.top + chartH);
@@ -127,7 +143,7 @@ export class TempTrendChart {
       const cx = (p0.x + p1.x) / 2;
       ctx.bezierCurveTo(cx, p0.y, cx, p1.y, p1.x, p1.y);
     }
-    ctx.strokeStyle = '#00d2aa';
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.stroke();
@@ -145,13 +161,13 @@ export class TempTrendChart {
       ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
-      ctx.strokeStyle = '#00d2aa';
+      ctx.strokeStyle = accent;
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
       // Show X axis labels (filter to prevent overlapping on small screens)
       if ((points.length - 1 - i) % labelStep === 0) {
-        ctx.fillStyle = '#8ea39c';
+        ctx.fillStyle = labelColor;
         ctx.fillText(p.timeLabel, p.x, padding.top + chartH + 12);
       }
     });
@@ -163,7 +179,7 @@ export class TempTrendChart {
       // Highlight dot
       ctx.beginPath();
       ctx.arc(activePoint.x, activePoint.y, 7, 0, Math.PI * 2);
-      ctx.fillStyle = '#00d2aa';
+      ctx.fillStyle = accent;
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 3;
@@ -181,8 +197,8 @@ export class TempTrendChart {
       // Draw Pill
       ctx.beginPath();
       ctx.roundRect(pillX, pillY, pillW, pillH, 13);
-      ctx.fillStyle = '#00d2aa';
-      ctx.shadowColor = 'rgba(0, 210, 170, 0.4)';
+      ctx.fillStyle = accent;
+      ctx.shadowColor = withAlpha(accent, 0.4);
       ctx.shadowBlur = 10;
       ctx.fill();
       ctx.shadowBlur = 0;
@@ -197,7 +213,7 @@ export class TempTrendChart {
       if (this.hoverIndex !== -1) {
         ctx.font = '500 10px Plus Jakarta Sans, sans-serif';
         const sub = `Fan: ${activePoint.speed}%`;
-        ctx.fillStyle = '#5e736c';
+        ctx.fillStyle = subColor;
         ctx.fillText(sub, pillX + pillW / 2, pillY - 10);
       }
     }

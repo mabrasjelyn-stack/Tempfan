@@ -10,6 +10,11 @@
 
 ---
 
+### Account Password
+
+Username: admin
+Password: tempfan2026
+
 ### 1. Official System Purpose
 The **Temperature-Based Automatic Fan Speed Control System** (**TempFan**) continuously monitors environmental temperature and humidity using a **DHT11 sensor** and dynamically adjusts the fan speed:
 - **Temperature increases**: Fan speed increases automatically to supply stronger cooling airflow.
@@ -39,7 +44,6 @@ c:\xampp\htdocs\TempFan\
 │   ├── app.js          # App orchestrator & router initialization
 │   ├── state.js        # Reactive central state store & MySQL sync
 │   ├── router.js       # Client-side hash & path router with guards
-│   ├── simulator.js    # IoT hardware simulator & ESP32 USB diagnostic bridge
 │   ├── chart.js        # Temperature Trend canvas line chart
 │   ├── breeze.js       # Floating leaves & airflow particle canvas
 │   ├── icons.js        # Vector SVG icon library
@@ -61,7 +65,7 @@ c:\xampp\htdocs\TempFan\
 │   ├── thresholds.php  # Temperature threshold configuration API
 │   └── setup.php       # Browser-based database initializer
 ├── sql/                # ONLY .sql files (Database Schemas & Migrations)
-│   └── init.sql        # MySQL database creation & seed queries
+│   └── tempfan_db.sql  # MySQL database creation & seed queries
 ├── images/             # ONLY image files (Visual assets & backgrounds)
 │   ├── fan_bg.png      # Fan background image (Home backdrop)
 │   └── login-bg.png    # Login page background image
@@ -123,7 +127,7 @@ Default programmed thresholds (configurable via Web UI Settings and stored in My
   - Email/username validation, password visibility eye toggle, remember me, forgot password modal, and Google authentication.
 - **Page 3: Dashboard (`/dashboard` or `#/dashboard`)**
   - Dark forest green sidebar (`#061e17`) with live system status indicator.
-  - Top header with live clock, Hardware Simulator pill, and profile dropdown.
+  - Top header with the live ESP32 Online / Offline status pill and profile dropdown.
   - 6 Stat Cards: *Current Temperature* (with status badge & sparkline), *Fan Status* (with rotating animated fan blade), *Fan Speed* (gauge & progress bar), *Energy Efficient*, *Automatic Control*, *System Uptime*.
   - *Temperature Trend* canvas line chart with area fill, hover tooltips, and highlighted latest reading pill callout.
 - **Page 4: Settings (`/settings` or `#/settings`)**

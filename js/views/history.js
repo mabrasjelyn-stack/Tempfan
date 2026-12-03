@@ -5,11 +5,14 @@
 
 import { Icons } from '../icons.js';
 import { appStore } from '../state.js';
+import { showAlert, showConfirm } from '../dialog.js';
 import { renderAppShell, attachShellEvents } from './shell.js';
 
 export function renderHistory(container, router) {
   let currentPage = 1;
-  const pageSize = 5;
+  const pageSize = 10;
+  // IDs of the logs ticked for archiving (kept across pages, limited to the filtered records)
+  const selectedIds = new Set();
   let filters = {
     fromDate: '',
     toDate: '',
@@ -41,14 +44,18 @@ export function renderHistory(container, router) {
     });
   }
 
-  function renderTableRows(records) {
+  function getPageRecords(records) {
     const startIndex = (currentPage - 1) * pageSize;
-    const paginated = records.slice(startIndex, startIndex + pageSize);
+    return records.slice(startIndex, startIndex + pageSize);
+  }
+
+  function renderTableRows(records) {
+    const paginated = getPageRecords(records);
 
     if (paginated.length === 0) {
       return `
         <tr>
-          <td colspan="6" class="cell-empty">
+          <td colspan="7" class="cell-empty">
             No telemetry records found matching the selected filter criteria.
           </td>
         </tr>
@@ -56,7 +63,10 @@ export function renderHistory(container, router) {
     }
 
     return paginated.map(row => `
-      <tr>
+      <tr class="${selectedIds.has(row.id) ? 'is-selected' : ''}">
+        <td class="cell-select" data-label="Select">
+          <input type="checkbox" class="archive-checkbox log-row-check" data-id="${row.id}" aria-label="Select log ${row.id}" ${selectedIds.has(row.id) ? 'checked' : ''}>
+        </td>
         <td class="cell-id" data-label="ID">${row.id}</td>
         <td class="cell-time" data-label="Timestamp">${row.timestamp}</td>
         <td class="cell-strong" data-label="Temperature (°C)">${row.temperature.toFixed(1)}</td>
@@ -104,6 +114,14 @@ export function renderHistory(container, router) {
 
   function updateView() {
     const filtered = getFilteredRecords();
+    // Step back when the last record of a page was archived
+    const totalPages = Math.ceil(filtered.length / pageSize) || 1;
+    if (currentPage > totalPages) currentPage = totalPages;
+
+    // Forget ticked logs that were archived or are hidden by the current filter
+    const visibleIds = new Set(filtered.map(log => log.id));
+    for (const id of [...selectedIds]) if (!visibleIds.has(id)) selectedIds.delete(id);
+
     const tbody = container.querySelector('#historyTableBody');
     const footer = container.querySelector('#historyPaginationFooter');
 
@@ -111,6 +129,34 @@ export function renderHistory(container, router) {
     if (footer) {
       footer.innerHTML = renderPagination(filtered.length);
       attachPaginationEvents(filtered.length);
+    }
+    syncSelectionControls(filtered);
+  }
+
+  // Keeps the checkboxes, the selected count, and the Archive button in step with the selection
+  function syncSelectionControls(filtered = getFilteredRecords()) {
+    const selectedCount = selectedIds.size;
+
+    container.querySelectorAll('.log-row-check').forEach(box => {
+      const isSelected = selectedIds.has(Number(box.getAttribute('data-id')));
+      box.checked = isSelected;
+      box.closest('tr').classList.toggle('is-selected', isSelected);
+    });
+
+    const allBox = container.querySelector('#historySelectAll');
+    if (allBox) {
+      allBox.disabled = filtered.length === 0;
+      allBox.checked = filtered.length > 0 && selectedCount === filtered.length;
+      allBox.indeterminate = selectedCount > 0 && selectedCount < filtered.length;
+    }
+
+    const selectedText = container.querySelector('#historySelectedText');
+    if (selectedText) selectedText.textContent = selectedCount > 0 ? `${selectedCount} selected` : '';
+
+    const btnArchive = container.querySelector('#btnArchiveSelected');
+    if (btnArchive) {
+      btnArchive.disabled = selectedCount === 0;
+      btnArchive.querySelector('span').textContent = selectedCount > 0 ? `Archive (${selectedCount})` : 'Archive';
     }
   }
 
@@ -194,10 +240,22 @@ export function renderHistory(container, router) {
 
     <!-- Data Table Card -->
     <div class="history-table-card">
+      <!-- Selection bar: tick logs, then move them to the Archive -->
+      <div class="log-select-bar">
+        <label class="archive-select-all">
+          <input type="checkbox" class="archive-checkbox" id="historySelectAll" ${initialRecords.length === 0 ? 'disabled' : ''}>
+          <span>Select all</span>
+          <span class="archive-selected-text" id="historySelectedText" aria-live="polite"></span>
+        </label>
+        <span class="archive-status-text" id="historyStatusText" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-filter-primary" id="btnArchiveSelected" title="Move the selected logs to the Archive" disabled>${Icons.archive}<span>Archive</span></button>
+      </div>
+
       <div class="table-responsive-wrap">
         <table class="data-table">
           <thead>
             <tr>
+              <th class="cell-select" aria-label="Select"></th>
               <th style="width: 60px;">ID</th>
               <th>Timestamp</th>
               <th>Temperature (°C)</th>
@@ -229,6 +287,52 @@ export function renderHistory(container, router) {
 
   const cleanupShell = attachShellEvents(container, router);
   attachPaginationEvents(initialRecords.length);
+
+  // Selection: a row checkbox, and Select all (every filtered log)
+  container.querySelector('#historyTableBody').addEventListener('change', (e) => {
+    if (!e.target.classList.contains('log-row-check')) return;
+    const id = Number(e.target.getAttribute('data-id'));
+    if (e.target.checked) selectedIds.add(id);
+    else selectedIds.delete(id);
+    syncSelectionControls();
+  });
+
+  container.querySelector('#historySelectAll').addEventListener('change', (e) => {
+    selectedIds.clear();
+    if (e.target.checked) getFilteredRecords().forEach(log => selectedIds.add(log.id));
+    syncSelectionControls();
+  });
+
+  // Manual archiving: move the selected logs to the Archive in MySQL; the table refreshes from the 'logs' event
+  let isArchiving = false;
+  container.querySelector('#btnArchiveSelected').addEventListener('click', async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0 || isArchiving) return;
+    if (ids.length > 1) {
+      const confirmed = await showConfirm({
+        type: 'info',
+        title: 'Archive selected logs?',
+        message: `${ids.length} selected logs will be moved to the Archive. You can restore them from there at any time.`,
+        confirmText: 'Archive'
+      });
+      if (!confirmed) return;
+    }
+
+    isArchiving = true;
+    const statusEl = container.querySelector('#historyStatusText');
+    try {
+      const count = await appStore.archiveLogs(ids);
+      if (statusEl) statusEl.textContent = `${count} ${count === 1 ? 'log was' : 'logs were'} moved to the Archive.`;
+    } catch (err) {
+      showAlert({
+        type: 'error',
+        title: 'Archive Failed',
+        message: 'The database could not be reached, so the logs were not archived. Please try again.'
+      });
+    } finally {
+      isArchiving = false;
+    }
+  });
 
   // Highlights the quick range (Today / All Time) that matches the applied dates
   function syncQuickRange() {
@@ -287,9 +391,9 @@ export function renderHistory(container, router) {
     updateView();
   });
 
-  // Re-render when new readings are logged from simulator
+  // Re-render when the logs loaded from MySQL change (new readings, archived or restored logs)
   const unsubscribe = appStore.subscribe((newState, event) => {
-    if (event === 'telemetry') {
+    if (event === 'logs') {
       updateView();
     }
   });
